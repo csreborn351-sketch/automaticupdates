@@ -12,7 +12,7 @@ import urllib.request
 import zipfile
 
 
-REPOSITORY = 'csreborn433/q7m4x9v2k8c5p1z6'
+REPOSITORY = 'csreborn351-sketch/automaticupdates'
 FEED_BRANCH = 'main'
 RAW_BASE_URL = 'https://raw.githubusercontent.com/{}/'.format(REPOSITORY)
 FEED_URL = RAW_BASE_URL + FEED_BRANCH + '/latest.json'
@@ -247,6 +247,7 @@ def backup_progress(root):
 
 def _updated_manifest(current, feed, files):
     updated = dict(current)
+    updated.pop('local_test', None)
     merged_files = dict(current['files'])
     merged_files.update(files)
     updated.update({
@@ -260,8 +261,8 @@ def _updated_manifest(current, feed, files):
     return (json.dumps(updated, indent=2) + '\n').encode('utf-8')
 
 
-def _compare_with_feed(root, opener):
-    """(current, manifest path, feed, feed files, feed revision, changed files); None for a local test build."""
+def _compare_with_feed(root, opener, redownload=False):
+    """(current, manifest path, feed, feed files, feed revision, changed files)."""
     if opener is None:
         opener = urllib.request.build_opener().open
     local_manifest = root / Path(*PurePosixPath(MANIFEST_PATH).parts)
@@ -278,9 +279,6 @@ def _compare_with_feed(root, opener):
     if (not isinstance(current_build, dict) or
             current_build.get('steam_build') != SUPPORTED_STEAM_BUILD):
         raise UpdateError('The installed release manifest targets a different CS2 build.')
-    if current.get('local_test') is True:
-        return None
-
     try:
         feed = _read_json(FEED_URL + '?cache=' + os.urandom(8).hex(), opener)
     except (OSError, urllib.error.URLError, UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -297,6 +295,13 @@ def _compare_with_feed(root, opener):
     if not isinstance(feed.get('version'), str):
         raise UpdateError('The public update manifest has no mod version.')
 
+    # An embedded release can be distributed before the public channel catches up.
+    local_version = current.get('version', '')
+    if (isinstance(local_version, str) and re.fullmatch(r'\d+\.\d+\.\d+', local_version) and
+            re.fullmatch(r'\d+\.\d+\.\d+', feed['version']) and
+            tuple(map(int, local_version.split('.'))) > tuple(map(int, feed['version'].split('.')))):
+        return current, local_manifest, current, {}, feed_commit, []
+
     current_files = current['files']
     for name, expected in feed_files.items():
         if name.startswith(PYTHON_PREFIX) and current_files.get(name) != expected:
@@ -307,7 +312,7 @@ def _compare_with_feed(root, opener):
         if name.startswith(PYTHON_PREFIX):
             continue
         destination = root / Path(*PurePosixPath(name).parts)
-        if current_files.get(name) != expected or not destination.is_file():
+        if redownload or current_files.get(name) != expected or not destination.is_file():
             changed.append((name, expected))
     return current, local_manifest, feed, feed_files, feed_commit, changed
 
@@ -318,20 +323,18 @@ def pending_update(root, opener=None):
     return plan[2]['version'] if plan is not None and plan[5] else None
 
 
-def check_for_updates(root, opener=None, install=True, game_closed_check=None):
+def check_for_updates(root, opener=None, install=True, game_closed_check=None, redownload=False):
     if opener is None:
         opener = urllib.request.build_opener().open
     root = Path(root).resolve()
-    plan = _compare_with_feed(root, opener)
-    if plan is None:
-        print('Local test build: public updates are disabled. Install a normal release launcher to resume them.', flush=True)
-        return False
+    plan = _compare_with_feed(root, opener, redownload)
     current, local_manifest, feed, feed_files, feed_commit, changed = plan
     commit = feed['commit']
 
     if not changed:
         print('Mod is up to date.', flush=True)
-        if install and (current.get('commit') != commit or current.get('version') != feed['version']):
+        if install and (current.get('commit') != commit or current.get('version') != feed['version'] or
+                        current.get('local_test') is True):
             local_manifest.parent.mkdir(parents=True, exist_ok=True)
             temporary_manifest = local_manifest.with_suffix(local_manifest.suffix + '.tmp')
             temporary_manifest.write_bytes(_updated_manifest(current, feed, feed_files))
@@ -400,9 +403,10 @@ def main():
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--check-only', action='store_true',
                         help='report whether a public update exists without installing it')
+    parser.add_argument('--redownload', action='store_true', help='fetch fresh copies of the published mod payload')
     args = parser.parse_args()
     try:
-        check_for_updates(args.root, install=not args.check_only)
+        check_for_updates(args.root, install=not args.check_only, redownload=args.redownload)
         return 0
     except (OSError, RuntimeError, UpdateError, zipfile.BadZipFile) as error:
         print('Update check failed: ' + str(error), file=sys.stderr, flush=True)

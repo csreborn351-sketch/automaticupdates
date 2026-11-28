@@ -52,8 +52,9 @@ def find(node, key, target):
     return matches[0]
 
 
-def set_panels(node, items):
-    kept = [c for c in children(node) if value(c, 'eType') != 'PANEL']
+def set_panels(node, items, preserve_non_panels=True):
+    kept = [c for c in children(node) if value(c, 'eType') == 'PANEL_ATTRIBUTE' or
+            preserve_non_panels and value(c, 'eType') != 'PANEL']
     node.value[:] = [(k, v) for k, v in node.value if k not in ('child', 'vecChildren')]
     node.value.append(('vecChildren', kv3.Node(kv3.ARRAY, kept + list(items))))
 
@@ -116,7 +117,7 @@ def game_page(root, config):
     set_panels(nav, [panel('RadioButton', {'class': 'content-navbar__tabs__btn', 'group': 'SettingsGame',
                        'onactivate': f"SettingsMenuShared.ScrollToId('{attrs(s)['id']}')"},
                       panel('Label', {'text': title})) for s, title in ((vm,'Viewmodel'), (radar,'Radar'), (general,'Controls'))])
-    set_panels(find(root, 'id', 'SettingsMenuTabContent'), [vm, radar, general])
+    set_panels(find(root, 'id', 'SettingsMenuTabContent'), [vm, radar, general], preserve_non_panels=False)
 
 
 def set_attr(node, key, new_value):
@@ -130,42 +131,8 @@ def set_attr(node, key, new_value):
 
 def video_page(root):
     advanced = find(root, 'id', 'advanced_video')
-
-    def parent_panel(container, child):
-        for candidate in walk(container):
-            if child in panels(candidate):
-                return candidate
-        raise ValueError('Expected settings control parent')
-
-    preview = find(advanced, 'id', 'VSMapPreviewPanel')
-    columns = parent_panel(advanced, preview)
-    set_attr(preview, 'visible', 'false')
-    set_attr(find(advanced, 'id', 'VSMapPreviewMag'), 'visible', 'false')
-    settings = next(p for p in panels(columns) if p is not preview)
-    style = attrs(settings).get('style', '')
-    if 'width: 50%;' not in style:
-        raise ValueError('Installed advanced video column contract changed')
-    set_attr(settings, 'style', style.replace('width: 50%;', 'width: 100%;', 1))
-
-    magnification_controls = parent_panel(advanced, find(advanced, 'id', 'MagMode'))
-    magnification_row = parent_panel(advanced, magnification_controls)
-    set_attr(magnification_row, 'visible', 'false')
-
-    contrast = find(advanced, 'id', 'PlayerContrast')
-    set_attr(parent_panel(advanced, contrast), 'visible', 'false')
-    set_attr(find(advanced, 'id', 'VSyncPanel'), 'visible', 'false')
-
-    presets = find(advanced, 'id', 'Presets')
-    options = panels(presets)
-    expected = ['presetlevel0', 'presetlevel1', 'presetlevel2', 'presetlevel3', 'presetlevel4']
-    if [attrs(option).get('id') for option in options] != expected:
-        raise ValueError('Installed video preset list contract changed')
-    set_attr(options[4], 'visible', 'false')
-    preset_row = parent_panel(advanced, presets)
-    preset_section = parent_panel(advanced, preset_row)
-    quality_controls = next(p for p in panels(preset_section)
-                            if attrs(p).get('class') == 'top-bottom-flow')
-    set_attr(quality_controls, 'visible', 'false')
+    set_attr(advanced, 'visible', 'false')
+    set_attr(find(root, 'id', 'VSyncPanel'), 'visible', 'false')
 
 
 def fixed_video_script(source):

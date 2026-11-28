@@ -141,6 +141,11 @@ def patch_gamemodes(source, include_cobblestone=True):
                .one('gameModes').one('scrimcomp2v2'))
     practice_groups = wingman.one('mapgroupsSP')
     multiplayer_groups = wingman.one('mapgroupsMP')
+    configs = wingman.one('exec')
+    if [(n.key, n.value) for n in configs.children] != [
+            ('exec', 'gamemode_competitive2v2.cfg'), ('exec_offline', 'gamemode_competitive2v2_offline.cfg'),
+            ('exec', 'gamemode_competitive2v2_server.cfg')]:
+        raise ValueError('Installed Wingman config sequence changed')
     wingman_template = game_modes.one('templates#include').one('2v2')
     mapgroup_insertion = mapgroups.end - 1
     if source[mapgroup_insertion] != '}':
@@ -189,16 +194,35 @@ def patch_gamemodes(source, include_cobblestone=True):
 
 SCRIPT=r'''
     let m_localVetoMap='',m_localVeto=null,m_localStarting=false;
+    let m_addBots=false;
     const m_localInstalled=__MAPS__;
-    const m_localOnline=true;
+    let m_localOnline=__ONLINE__;
+    try {
+        const saved=GameInterfaceAPI.GetSettingString('cs2gc_create_server');
+        if(saved==='0'||saved==='1')m_localOnline=saved==='1';
+    } catch(e) {}
     // Every map started here is an online listen server (network_server = 0 turns this off): LAN, Hamachi,
     // ZeroTier and internet players use connect <ip>:27015, Steam party members follow through the native lobby.
     // engine2's sv_lan 1 refuses every non-class-C address, so the server always runs with sv_lan 0.
     function _LocalApplyHostOnline() {
-        if(!m_localOnline)return;
+        if(!m_localOnline) {
+            GameInterfaceAPI.ConsoleCommand('sv_lan 1');
+            GameInterfaceAPI.ConsoleCommand('setinfo cs2gc_host_external ""');
+            return;
+        }
         GameInterfaceAPI.ConsoleCommand('exec cs2_gc_network');
         GameInterfaceAPI.ConsoleCommand('sv_lan 0');
         GameInterfaceAPI.ConsoleCommand('sv_hibernate_when_empty 0');
+    }
+    function _LocalConfigureSteamInvite() {
+        if(!LobbyAPI.IsSessionActive()||!LobbyAPI.BIsHost())return;
+        LobbyAPI.UpdateSessionSettings({update:{system:{access:m_localOnline?'public':'private'}}});
+    }
+    function _LocalSetCreateServer(enabled) {
+        m_localOnline=!!enabled;
+        GameInterfaceAPI.ConsoleCommand('setinfo cs2gc_create_server "'+(m_localOnline?'1':'0')+'"');
+        _LocalApplyHostOnline();
+        _LocalConfigureSteamInvite();
     }
     // cs2_gc_network.cfg lists this PC's addresses (native_network.py); UPnP adds the router's external IP.
     function _LocalHostAddresses() {
@@ -253,10 +277,19 @@ SCRIPT=r'''
     function _LocalEnsureHostOnlineToggle() {
         const container=$('#id-play-menu-practicesettings-container');
         if(!container)return;
+        _LocalBotControls(container, LobbyAPI.BIsHost() && !_IsSearching());
         let row=container.FindChildInLayoutFile('id-play-menu-practicesettings-hostonline');
         if(!row) {
             row=$.CreatePanel('Panel',container,'id-play-menu-practicesettings-hostonline');
             row.style.flowChildren='left';row.style.width='100%';row.style.padding='6px 20px';
+            const toggle=$.CreatePanel('ToggleButton',row,'id-play-menu-hostonline-toggle',{text:'CREATE SERVER'});
+            toggle.checked=m_localOnline;
+            toggle.style.verticalAlign='center';
+            toggle.SetPanelEvent('onactivate',()=>{
+                _LocalSetCreateServer(toggle.checked);
+                status.style.color=m_localOnline?'#9fe3a2':'#aab8c1';
+                _LocalUpdateHostStatus(row);
+            });
             const status=$.CreatePanel('Label',row,'id-play-menu-hostonline-status');
             status.style.verticalAlign='center';status.style.color=m_localOnline?'#9fe3a2':'#aab8c1';
             const pw=$.CreatePanel('TextEntry',row,'id-play-menu-hostonline-password');
@@ -290,6 +323,35 @@ SCRIPT=r'''
             $.Schedule(.5,()=>_LocalUpdateHostStatus(row));
         }
     }
+    function _LocalBotControls(container, editable) {
+        _LocalHidePracticeToggles(container);
+        let row=container.FindChildTraverse('CS2GCPlayBots');
+        if(!row) {
+            row=$.CreatePanel('Panel',container,'CS2GCPlayBots');
+            Object.assign(row.style,{flowChildren:'right',padding:'6px 20px',width:'100%'});
+            const toggle=$.CreatePanel('ToggleButton',row,'CS2GCAddBots',{text:'Add Bots'});
+            toggle.checked=m_addBots;
+            toggle.SetPanelEvent('onactivate',()=>{m_addBots=toggle.checked;});
+        }
+        row.enabled=editable;
+        row.FindChildTraverse('CS2GCAddBots').enabled=editable;
+    }
+    function _LocalHidePracticeToggles(container) {
+        const toggleIds=['grenades','infammo','infwarmup','annotations','grenadecamera',
+            'infiniteammo','infinitewarmup','enablemapguides','mapguides'];
+        const normalize=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+        function containsLegacyToggle(panel) {
+            const id=normalize(panel.id),text=normalize(panel.text);
+            if(toggleIds.some(key=>id.indexOf(key)!==-1||text.indexOf(key)!==-1))return true;
+            return panel.Children().some(containsLegacyToggle);
+        }
+        container.Children().forEach(row=>{
+            if(row.id==='id-play-menu-practicesettings-hostonline'||row.id==='CS2GCPlayBots')return;
+            if(row.id.indexOf('id-play-menu-practicesettings-')===0||containsLegacyToggle(row)) {
+                row.visible=false;row.enabled=false;row.style.visibility='collapse';
+            }
+        });
+    }
     function _LocalPremierPool() {
         const cfg=GameTypesAPI.GetConfig(),active=cfg.mapgroups&&cfg.mapgroups.mg_active;
         const entries=active&&active.maps||{},names=Array.isArray(entries)?entries:Object.keys(entries);
@@ -304,6 +366,10 @@ SCRIPT=r'''
             UiToolkitAPI.ShowGenericPopupOk('Map unavailable', 'This local custom map is not installed on this PC.', '', ()=>{});
             return;
         }
+        const addBots=m_addBots;
+        m_addBots=false;
+        const botToggle=$('#CS2GCAddBots');
+        if(botToggle)botToggle.checked=false;
         m_localStarting=true;m_localVetoMap=map;
         _LocalApplyHostOnline();
         const settings={update:{Options:{action:'custommatch',server:'listen',practicesettings_grenades:0,practicesettings_infammo:0,practicesettings_infwarmup:0,practicesettings_annotations:0},
@@ -313,9 +379,26 @@ SCRIPT=r'''
             const s=LobbyAPI.GetSessionSettings();
             if(s&&s.options&&s.game&&s.options.server==='listen'&&s.options.action==='custommatch'&&s.game.mode==='competitive'&&s.game.map===map&&s.game.mapgroupname==='mg_'+map&&Number(s.game.gamemodeflags)===16) {
                 if(m_localVeto){m_localVeto.DeleteAsync(0);m_localVeto=null;}
+                _LocalConfigureSteamInvite();
                 _LocalAnnouncePartyStart();LobbyAPI.StartMatchmaking('','','','');m_localStarting=false;
                 let waits=0;
-                function join() {if(GameStateAPI.GetMapBSPName()===map){GameInterfaceAPI.ConsoleCommand('jointeam '+team);return;}if(++waits<180)$.Schedule(1,join);}
+                function join() {
+                    if(GameStateAPI.GetMapBSPName()!==map) {
+                        if(++waits<180)$.Schedule(1,join);
+                        return;
+                    }
+                    GameInterfaceAPI.ConsoleCommand('bot_quota_mode normal; bot_quota 0');
+                    GameInterfaceAPI.ConsoleCommand('jointeam '+team);
+                    let teamWaits=0;
+                    function addBotsAfterJoin() {
+                        if(GameStateAPI.IsLocalPlayerPlayingMatch()) {
+                            if(addBots)GameInterfaceAPI.ConsoleCommand('bot_quota_mode normal; bot_quota 1');
+                            return;
+                        }
+                        if(++teamWaits<240)$.Schedule(.5,addBotsAfterJoin);
+                    }
+                    $.Schedule(.5,addBotsAfterJoin);
+                }
                 $.Schedule(1,join);return;
             }
             if(++attempts>30){m_localStarting=false;UiToolkitAPI.ShowGenericPopupOk('Local Premier','The local session did not become ready. Cancel and try again.','',()=>{});return;}
@@ -326,21 +409,7 @@ SCRIPT=r'''
     }
     const m_localAllowedGameModes=['scrimcomp2v2'];
     function _LocalRestrictPlayTabs() {
-        const nav=$('#PlayTypeTopNav');
-        if(!nav)throw Error('Installed Play page is missing PlayTypeTopNav.');
-        nav.Children().forEach(tab=>{
-            tab.visible=tab.id==='Play-listen';
-            if(!tab.visible) {
-                tab.enabled=false;
-                tab.style.visibility='collapse';
-            }
-        });
         const context=$.GetContextPanel();
-        const modes=$('#GameModeSelectionRadios');
-        if(!modes)throw Error('Installed Play page is missing GameModeSelectionRadios.');
-        modes.Children().forEach(tab=>{
-            tab.visible=tab.id==='scrimcomp2v2';
-        });
         [
             'PlayCommunity',
             'PlayCommunityServers',
@@ -360,6 +429,43 @@ SCRIPT=r'''
             panel.style.visibility='collapse';
             panel.SetHasClass('hidden',true);
         });
+        const nav=$('#PlayTypeTopNav');
+        let practiceTab=null;
+        if(!nav) {
+            $.Msg('[CS2GC Play] PlayTypeTopNav was not found; community and workshop controls were still hidden.');
+        } else {
+            nav.Children().forEach(tab=>{
+                if(tab.id==='Play-listen') {
+                    practiceTab=tab;
+                    tab.visible=true;
+                    return;
+                }
+                tab.visible=false;
+                tab.enabled=false;
+                tab.style.visibility='collapse';
+            });
+        }
+        if(practiceTab) {
+            const findPracticeLabel=panel=>{
+                if(panel.id==='PracticeLabel')return panel;
+                const text=String(panel.text||'').trim().toUpperCase();
+                if(text==='PRACTICE'||text.endsWith('_PRACTICE'))return panel;
+                for(const child of panel.Children()) {
+                    const match=findPracticeLabel(child);
+                    if(match)return match;
+                }
+                return null;
+            };
+            const label=findPracticeLabel(practiceTab);
+            if(label)label.text='PLAY';
+            else $.Msg('[CS2GC Play] Practice label was not found; restricted tabs remain hidden.');
+        }
+        const modes=$('#GameModeSelectionRadios');
+        if(!modes) {
+            $.Msg('[CS2GC Play] GameModeSelectionRadios was not found.');
+            return;
+        }
+        modes.Children().forEach(tab=>{tab.visible=tab.id==='scrimcomp2v2';});
     }
     function _LocalOpenVeto() {
         $.Msg('[CS2GC Premier] opening local veto');
@@ -469,6 +575,7 @@ def patch(source,maps,online=True):
     host_online = '''
         if (m_serverSetting === 'listen' && !m_isWorkshop && LobbyAPI.BIsHost()) {
             _LocalApplyHostOnline();
+            _LocalConfigureSteamInvite();
             if (m_gameModeSetting !== 'premier') _LocalAnnouncePartyStart();
         }'''
     anchors=[(start_search, start_search + host_online + '''
@@ -482,9 +589,10 @@ def patch(source,maps,online=True):
             }
             return;
         }'''),
-        # Keep the custom online hosting row visible for every local mode, not just 'classic'.
-        ("            if (bForceHidden || (sessionSettings.game.type !== 'classic')) {",
-         "            const _cs2gcCustom=['id-play-menu-practicesettings-hostonline'].indexOf(elChild.id)!==-1;\n            if (!_cs2gcCustom && (bForceHidden || (sessionSettings.game.type !== 'classic'))) {"),
+        ('    function _UpdatePracticeSettingsBtns(isSearching, isHost) {',
+         '''    function _UpdatePracticeSettingsBtns(isSearching, isHost) {
+        const practice=$('#id-play-menu-practicesettings-container');
+        if(practice){_LocalHidePracticeToggles(practice);_LocalBotControls(practice, isHost && !isSearching);}'''),
         ('''    function _IsGameModeAvailable(serverType, gameMode) {''','''    function _IsGameModeAvailable(serverType, gameMode) {
         const localOnly=serverType==='listen' && m_localAllowedGameModes.includes(gameMode);
         _SetGameModeRadioButtonVisible(gameMode,localOnly);
@@ -548,7 +656,12 @@ def patch(source,maps,online=True):
         ('    function _GetAvailableMapGroups(gameMode, isPlayingOnValveOfficial) {','    function _GetAvailableMapGroups(gameMode, isPlayingOnValveOfficial) {\n        if (m_serverSetting === "listen" && !isPlayingOnValveOfficial && m_localAllowedGameModes.includes(gameMode)) return m_localInstalled.filter(m=>GetMGDetails("mg_"+m)).map(m=>"mg_"+m);\n        if (gameMode === "premier" && !isPlayingOnValveOfficial) return _LocalPremierPool().map(m=>"mg_"+m);'),
         ("            return Object.keys(mapgroup);", "            const groups=Object.keys(mapgroup);\n            if (gameMode === 'competitive' && !isPlayingOnValveOfficial) m_localInstalled.filter(m=>m.indexOf('_night')>=0).forEach(m=>{const g='mg_'+m;if(GetMGDetails(g)&&!groups.includes(g))groups.push(g);});\n            return groups;"),
         ("            selectedMaps = 'mg_lobby_mapveto';\n            primePreference = 1;", "            selectedMaps = m_serverSetting === 'listen' ? 'mg_'+(m_localVetoMap||_LocalPremierPool()[0]||'de_ancient') : 'mg_lobby_mapveto';\n            if(m_serverSetting === 'listen')gameModeFlags=16;\n            primePreference = m_serverSetting === 'listen' ? 0 : 1;"),
-        ("        LobbyAPI.UpdateSessionSettings(settings);\n    }\n    function _SessionSettingsUpdate", "        if(m_serverSetting === 'listen' && m_gameModeSetting === 'premier')settings.update.Game.map=m_localVetoMap||'';\n        LobbyAPI.UpdateSessionSettings(settings);\n    }\n    function _SessionSettingsUpdate")]
+        ("        LobbyAPI.UpdateSessionSettings(settings);\n    }\n    function _SessionSettingsUpdate", """        if(m_serverSetting === 'listen' && !m_isWorkshop)
+            Object.assign(settings.update.Options,{practicesettings_grenades:0,practicesettings_infammo:0,practicesettings_infwarmup:0,practicesettings_annotations:0});
+        if(m_serverSetting === 'listen' && m_gameModeSetting === 'premier')settings.update.Game.map=m_localVetoMap||'';
+        LobbyAPI.UpdateSessionSettings(settings);
+    }
+    function _SessionSettingsUpdate""")]
     if WORKSHOP_MAP in maps:
         anchors.extend([
             ("""        const iconPath = mapGroupName === 'random_classic' ? 'file://{images}/icons/ui/random_map.svg' : 'file://{images}/' + mg.icon_image_path + '.svg';""",
@@ -564,13 +677,21 @@ def patch(source,maps,online=True):
     practice_row = "            if (!elChild.id.startsWith('id-play-menu-practicesettings-'))"
     if source.count(practice_row) != 2:
         raise ValueError('Installed Play practice-row initialization/update contract changed.')
-    source = source.replace(practice_row,
-        "            if (elChild.id === 'id-play-menu-practicesettings-hostonline' ||\n"
-        "                    !elChild.id.startsWith('id-play-menu-practicesettings-'))")
+    # Both stock loops only handle sliders. Keep their nodes for native annotation
+    # lookups, but never initialize or re-show the retired sliders.
+    for_loop = '        for (let elChild of elPracticeSettingsContainer.Children()) {\n'
+    old = for_loop + practice_row + '\n                continue;'
+    if source.count(old) != 2:
+        raise ValueError('Installed Play practice loop changed.')
+    source, count = re.subn(re.escape(old) + r'.*?\n        \}', for_loop +
+        "            if(elChild.id.startsWith('id-play-menu-practicesettings-') && elChild.id!=='id-play-menu-practicesettings-hostonline') {\n"
+        "                elChild.visible=false;elChild.enabled=false;elChild.style.visibility='collapse';\n"
+        "            }\n"
+        "        }", source, flags=re.S)
+    if count != 2:
+        raise ValueError('Installed Play practice loop boundary changed.')
     marker='    function StartSearch() {'
-    script=SCRIPT.replace('__MAPS__',json.dumps(maps))
-    if not online:
-        script=script.replace('const m_localOnline=true;','const m_localOnline=false;',1)
+    script=SCRIPT.replace('__MAPS__',json.dumps(maps)).replace('__ONLINE__','true' if online else 'false')
     return source.replace(marker,script+marker,1)
 
 def prepare(directory,config):

@@ -18,7 +18,7 @@ SECTIONS = [
         ('NEW: PRIME Karambit', 'a standalone Karambit with its own inspect, draw and attack '
                                 'animations, a blade-down grip and a 3D preview. Buy it in the Armory for 30 stars, then equip it as '
                                 'your CT or T knife.'),
-        ('Cobblestone bots', 'Add Bots in Play lets the host choose one, two or three bots. Leave it off for a human-only match.'),
+        ('Cobblestone bots', 'Add Bots is off by default. Turn it on to add one modded bot after you join your team.'),
         ('Menus', 'Home links directly to regular Settings. The stock buy menu is back, including with old animations enabled. The chat wheel has been removed.'),
         ('Settings', 'ordinary Settings now opens on Crosshair. Game has viewmodel sliders and a live radar preview. '
                      'The separate NEW SETTINGS tab has its own tuning icon.'),
@@ -26,12 +26,9 @@ SECTIONS = [
         ('Black Market', 'the former Parties tab is now BLACK MARKET: six tall offers drawn at random for your '
                          'account and then fixed, so they never change. Click a card to reveal a rare '
                          'gun or knife finish, then buy it for 30 stars. Each offer can be bought once.'),
-        ('Parties', 'PARTIES now sits in the left column, where Leaderboards used to be. Host or join a Steam '
-                    'lobby; your hosted party appears first in the list. Choose a map in Play when everyone is '
-                    'ready. If native party travel does not connect you, use Copy Connect.'),
-        ('Leaderboards', 'now lives inside PARTIES, underneath the party browser, and opens Steam profiles '
-                         'discovered on this device. Recently Unboxed shows your last four pulls on Home, with '
-                         'float and seed for painted items.'),
+        ('Parties', 'PARTIES now sits in the left column. Host or join a Steam lobby; your hosted party appears '
+                    'first in the list. Choose a map in Play when everyone is ready. Native party travel is '
+                    'backed by one validated automatic connection attempt.'),
         ('Cobblestone only', 'Play now offers just Cobblestone in Casual, Competitive and Wingman. '
                              'Overpass is removed from the list.'),
         ('Armory refresh', 'a fixed 4/3/4 page. Top: Missing Link Charms (3 stars), a sticker capsule (2), the '

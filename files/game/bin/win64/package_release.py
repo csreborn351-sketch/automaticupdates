@@ -123,13 +123,7 @@ def build_archive(root, runtime_data, bot_files, *, local_test=False):
               (proxy,BIN+'cs2_gc_payload/steam_api64.dll'),
               (root/'data/gold_pools.txt',BIN+'gold_pools.txt'),
               (root/'LICENSE','licenses/CS2-GC-LICENSE.txt'),
-              (root/'data/CSGO-API-LICENSE','licenses/CSGO-API-LICENSE.txt'),
-              (root/'README.md','README.md'),
-              (root/'docs/DOWNGRADE.md','README-DOWNGRADE.md'),
-              (root/'docs/INSTALL.md','README-INSTALL.md'),
-              (root/'docs/FEATURES.md','FEATURES.md')]
-    for name in ('INSTALL.md','DOWNGRADE.md','FEATURES.md','FEATURE-ROADMAP.md','ALL-COLLECTIONS.md','CLIENT-REVIEW.md','PREPARATION-PERFORMANCE.md','COLOURWAY-REVIEW.md'):
-        files.append((root/'docs'/name,'docs/'+name))
+              (root/'data/CSGO-API-LICENSE','licenses/CSGO-API-LICENSE.txt')]
     manifest = {'format':1,'commit':source_commit(root),'version':mod_version(root),
                 'supported_build':json.loads((root/'data/supported_build.json').read_text()),
                 'python_source':PYTHON_URL,'python_archive_sha256':hashlib.sha256(runtime_data).hexdigest(),
@@ -147,10 +141,7 @@ def build_archive(root, runtime_data, bot_files, *, local_test=False):
             if name.startswith(BIN) or name == 'Launch CS2 GC.exe':
                 manifest['files'][name] = hashlib.sha256(data).hexdigest()
         for path,name in files:
-            data = path.read_bytes()
-            if name in ('README-INSTALL.md','FEATURES.md'):
-                data = data.replace(b'(DOWNGRADE.md)',b'(README-DOWNGRADE.md)').replace(b'(INSTALL.md)',b'(README-INSTALL.md)')
-            add(name,data)
+            add(name,path.read_bytes())
         for name,data in bot_files.items():
             add(name,data)
         for name,data in career_payload(root).items():add(name,data)
@@ -325,7 +316,7 @@ def build_launcher(root, mod_package):
 
 
 def publish_update_feed_to_github(package_path):
-    repo = 'csreborn433/q7m4x9v2k8c5p1z6'
+    repo = 'csreborn351-sketch/automaticupdates'
     gh = shutil.which('gh')
     if not gh:
         raise ValueError('GitHub CLI is required to publish the public update feed')
@@ -366,7 +357,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--local-test', action='store_true',
-                        help='keep this local test package from being replaced by the public update feed')
+                        help='mark the package as a local test build; public mod updates remain enabled')
     parser.add_argument('--publish-update-feed', action='store_true',
                         help='publish the generated mod files to the public GitHub update source')
     args = parser.parse_args()
@@ -382,7 +373,10 @@ def main():
         launcher = build_launcher(root, package)
     out = root/'dist'
     out.mkdir(exist_ok=True)
-    (out/'CS2GC-Portable-25966348.zip').write_bytes(data)
+    package = out/'CS2GC-Portable-25966348.zip'
+    package.write_bytes(data)
+    (out/(package.name+'.sha256')).write_text(
+        hashlib.sha256(data).hexdigest()+'  '+package.name+'\n')
     installer = out/'CSReborn.exe'
     shutil.copy2(launcher, installer)
     (out/(installer.name+'.sha256')).write_text(hashlib.sha256(installer.read_bytes()).hexdigest()+'  '+installer.name+'\n')
